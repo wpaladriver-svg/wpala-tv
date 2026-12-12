@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>WPala TV</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#000;color:#fff;font:20px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#view{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#view>img,#view>video{width:100%;height:100%;object-fit:contain;background:#000}
+.in{animation:in .6s ease}
+@keyframes in{from{opacity:0}to{opacity:1}}
+.slide{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6vw}
+.slide h1{font-size:clamp(34px,8vw,120px);line-height:1.05;margin:0 0 .3em}
+.slide p{font-size:clamp(20px,3.6vw,56px);margin:0;opacity:.92}
+.mid{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 40%,#4f46e5,#14123a);width:100%;height:100%;justify-content:center}
+.mid h2{margin:0;font-size:clamp(26px,5vw,60px)}.mid p{margin:0;opacity:.8}
+.mid input{font:inherit;font-size:clamp(28px,6vw,64px);width:min(80vw,420px);text-align:center;letter-spacing:.3em;border-radius:14px;border:2px solid #818cf8;background:#0f172a;color:#fff;padding:8px}
+button{font:inherit;color:#fff;background:#4f46e5;border:2px solid #818cf8;border-radius:12px;padding:10px 22px;cursor:pointer}
+button:focus{outline:3px solid #fbbf24}
+.red{background:#7f1d1d}
+#tap,#pn{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.7);z-index:5}
+#tap.on,#pn.on{display:flex}
+.box{background:#151b30;border:1px solid #27304d;border-radius:16px;padding:24px;display:grid;gap:12px;text-align:center}
+.corner{position:fixed;top:0;left:0;width:70px;height:70px;z-index:4}
+</style>
+</head>
+<body>
+<div id="view"></div>
+<audio id="aud"></audio>
+<div class="corner" onclick="openP()"></div>
+<div id="tap"><button onclick="tapGo()">Toque para ativar o som</button></div>
+<div id="pn"><div class="box"><b>WPala TV</b><span id="pc"></span><button onclick="changeCode()">Trocar código</button><button onclick="closeP()">Fechar</button></div></div>
+<script>
+const API="https://tv-painel-api.wpala-driver.workers.dev";
+const $=s=>document.querySelector(s);
+const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const LOGO='<svg width="96" height="96" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#312e81"/><path d="M24 14l-5-7M40 14l5-7" stroke="#e0e7ff" stroke-width="3" stroke-linecap="round"/><circle cx="18" cy="7" r="3" fill="#fbbf24"/><circle cx="46" cy="7" r="3" fill="#fbbf24"/><rect x="9" y="14" width="46" height="38" rx="11" fill="#f8fafc"/><rect x="14" y="19" width="36" height="28" rx="7" fill="#0f172a"/><circle cx="25" cy="30" r="3" fill="#67e8f9"/><circle cx="39" cy="30" r="3" fill="#67e8f9"/><path d="M22 37q3 9 10 3q7 6 10-3" fill="none" stroke="#fbbf24" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+let code=localStorage.getItem("wp_code")||"",pl=null,curKey="",mode="",gen=0,cancel=null,timer=null;
+let mus=[],musKey="",mi=0,vol=.35;
+const aud=$("#aud");
+
+const view=h=>{$("#view").innerHTML=h};
+function idle(msg){view(`<div class="mid">${LOGO}<h2>WPala</h2><p>${esc(msg)}</p></div>`)}
+function pair(msg){stopAll();mode="pair";
+  view(`<div class="mid">${LOGO}<h2>Conectar esta TV</h2><p>Digite o código de 6 dígitos do painel</p><input id="cd" type="tel" maxlength="6" inputmode="numeric" autofocus onkeydown="if(event.key==='Enter')connect()"><button onclick="connect()">Conectar</button><p>${esc(msg||"")}</p></div>`);
+  setTimeout(()=>{const i=$("#cd");i&&i.focus()},100)}
+function blocked(j){stopAll();mode="blocked";view(`<div class="mid red"><h2>Serviço suspenso</h2><p>${esc(j.client||"")}</p><p>Entre em contato para regularizar</p></div>`)}
+function fs(){try{document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}try{navigator.wakeLock&&navigator.wakeLock.request("screen").catch(()=>{})}catch(e){}}
+
+function stopAll(){gen++;if(cancel)cancel();aud.pause();musKey=""}
+function duck(on){aud.volume=Math.min(1,Math.max(0,vol*(on?.12:1)))}
+
+// música
+function nextM(){
+  if(!mus.length){aud.pause();return}
+  aud.src=mus[mi++%mus.length];aud.volume=vol;
+  aud.play().then(()=>$("#tap").classList.remove("on")).catch(()=>$("#tap").classList.add("on"));
+}
+aud.onended=nextM;aud.onerror=()=>setTimeout(nextM,2000);
+function tapGo(){fs();$("#tap").classList.remove("on");nextM()}
+function setupMusic(j){
+  vol=(j.volume??35)/100;
+  let l=(j.music||[]).map(m=>m.src).filter(Boolean);
+  if(!l.length&&j.radio_url)l=[j.radio_url];
+  const k=JSON.stringify(l);
+  if(k===musKey){aud.volume=vol;return}
+  musKey=k;mus=l;mi=0;nextM();
+}
+
+// playlist visual
+const wait=(ms)=>new Promise(res=>{const t=setTimeout(()=>{cancel=null;res()},ms);cancel=()=>{clearTimeout(t);cancel=null;res()}});
+function showItem(it){
+  return new Promise(res=>{
+    const v=$("#view");let t;
+    const done=()=>{clearTimeout(t);duck(false);cancel=null;res()};
+    cancel=done;
+    if(it.kind==="slide"){v.innerHTML=`<div class="slide in" style="background:${esc(it.color||"#4f46e5")}"><h1>${esc(it.title)}</h1><p>${esc(it.text)}</p></div>`}
+    else if(it.kind==="image"&&it.src){v.innerHTML=`<img class="in" alt="" src="${esc(it.src)}">`;v.firstChild.onerror=done}
+    else if(it.kind==="video"&&it.src){
+      v.innerHTML=`<video class="in" src="${esc(it.src)}" playsinline></video>`;
+      const vd=v.firstChild;vd.onplay=()=>duck(true);vd.onended=done;vd.onerror=done;
+      vd.play().catch(()=>{vd.muted=true;vd.play().catch(done)});
+      return;
+    }else{done();return}
+    t=setTimeout(done,(it.duration||6)*1000);
+  });
+}
+async function loop(id){
+  mode="play";let i=0;
+  while(id===gen){
+    const v=(pl&&pl.visual)||[];
+    if(!v.length){idle("Sem conteúdo ainda");await wait(5000);continue}
+    await showItem(v[i++%v.length]);
+  }
+}
+
+// conexão com a API
+function apply(j,first){
+  const key=JSON.stringify(j);
+  if(!first&&key===curKey)return;
+  curKey=key;pl=j;
+  if(j.blocked){blocked(j);return}
+  setupMusic(j);
+  if(mode!=="play"){gen++;loop(gen)}
+}
+async function load(first){
+  if(!code)return;
+  try{
+    const r=await fetch(API+"/api/tv/"+code,{cache:"no-store"});
+    if(r.status===404){localStorage.removeItem("wp_code");code="";pair("Código não encontrado");return}
+    const j=await r.json();
+    localStorage.setItem("wp_pl",JSON.stringify(j));
+    apply(j,first||mode==="pair");
+  }catch(e){
+    if(first){const c=localStorage.getItem("wp_pl");if(c)apply(JSON.parse(c),true);else idle("Sem conexão. Tentando de novo…")}
+  }
+}
+async function start(){fs();idle("Carregando…");mode="";await load(true);clearInterval(timer);timer=setInterval(()=>load(false),60000)}
+function connect(){const c=$("#cd").value.trim();if(!/^\d{6}$/.test(c)){pair("Digite os 6 dígitos");return}code=c;localStorage.setItem("wp_code",c);curKey="";start()}
+
+// painel de ajuda (OK no controle ou toque no canto)
+function openP(){if(!code)return;$("#pc").textContent="Código: "+code;$("#pn").classList.add("on");$("#pn button").focus()}
+function closeP(){$("#pn").classList.remove("on")}
+function changeCode(){closeP();localStorage.removeItem("wp_code");code="";curKey="";pair("")}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape")return closeP();
+  if(e.key==="Enter"&&code&&!$("#pn").classList.contains("on")&&!(document.activeElement&&document.activeElement.tagName==="BUTTON"))openP();
+});
+document.addEventListener("click",()=>{if(aud.paused&&mus.length&&mode==="play")nextM()});
+if(code)start();else pair("");
+</script>
+</body>
+</html>
