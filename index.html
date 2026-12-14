@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <title>WPala TV</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1e1b4b">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 *{box-sizing:border-box}
@@ -96,12 +100,39 @@ async function loop(id){
   }
 }
 
+// transmissão ao vivo
+function showLive(l){
+  stopAll();mode="live";
+  if(l.kind==="youtube"){
+    view(`<iframe src="https://www.youtube.com/embed/${encodeURIComponent(l.id)}?autoplay=1&controls=0&rel=0&playsinline=1&modestbranding=1" allow="autoplay; encrypted-media; fullscreen" allowfullscreen style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe>`);
+    return;
+  }
+  view('<video id="lv" autoplay playsinline></video>');
+  const v=$("#lv"),err=()=>idle("Não foi possível abrir a transmissão ao vivo");
+  if(l.kind==="hls"&&!v.canPlayType("application/vnd.apple.mpegurl")){
+    const s=document.createElement("script");
+    s.src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js";
+    s.onload=()=>{
+      if(window.Hls&&Hls.isSupported()){
+        const h=new Hls();h.loadSource(l.url);h.attachMedia(v);
+        h.on(Hls.Events.ERROR,(e,d)=>{if(d.fatal)err()});
+        v.play().catch(()=>{});
+      }else err();
+    };
+    s.onerror=err;document.head.appendChild(s);
+  }else{
+    v.src=l.url;v.onerror=err;
+    v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});
+  }
+}
+
 // conexão com a API
 function apply(j,first){
   const key=JSON.stringify(j);
   if(!first&&key===curKey)return;
   curKey=key;pl=j;
   if(j.blocked){blocked(j);return}
+  if(j.live){showLive(j.live);return}
   setupMusic(j);
   if(mode!=="play"){gen++;loop(gen)}
 }
@@ -117,7 +148,7 @@ async function load(first){
     if(first){const c=localStorage.getItem("wp_pl");if(c)apply(JSON.parse(c),true);else idle("Sem conexão. Tentando de novo…")}
   }
 }
-async function start(){fs();idle("Carregando…");mode="";await load(true);clearInterval(timer);timer=setInterval(()=>load(false),60000)}
+async function start(){fs();idle("Carregando…");mode="";await load(true);clearInterval(timer);timer=setInterval(()=>load(false),30000)}
 function connect(){const c=$("#cd").value.trim();if(!/^\d{6}$/.test(c)){pair("Digite os 6 dígitos");return}code=c;localStorage.setItem("wp_code",c);curKey="";start()}
 
 // painel de ajuda (OK no controle ou toque no canto)
@@ -130,6 +161,7 @@ document.addEventListener("keydown",e=>{
 });
 document.addEventListener("click",()=>{if(aud.paused&&mus.length&&mode==="play")nextM()});
 if(code)start();else pair("");
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
 </html>
